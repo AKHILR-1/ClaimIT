@@ -50,6 +50,7 @@ import com.ssnexora.claimit.presentation.feed.CampusFeedScreen
 import com.ssnexora.claimit.presentation.feed.ItemDetailsScreen
 import com.ssnexora.claimit.presentation.navigation.ClaimItNavDestination
 import com.ssnexora.claimit.presentation.notifications.NotificationsSheet
+import com.ssnexora.claimit.presentation.postcreation.PostCreationIntent
 import com.ssnexora.claimit.presentation.postcreation.PostCreationScreen
 import com.ssnexora.claimit.presentation.postcreation.PostCreationViewModel
 import com.ssnexora.claimit.presentation.postcreation.components.ClaimItHeader
@@ -230,8 +231,14 @@ fun ClaimItMainScreen(
                             ClaimItNavDestination.REPORT -> {
                                 PostCreationScreen(
                                     viewModel = postCreationViewModel,
-                                    onNavigateToFeed = { currentDestination = ClaimItNavDestination.FEED },
-                                    onNavigateToMyReports = { currentDestination = ClaimItNavDestination.MY_REPORTS }
+                                    onNavigateToFeed = {
+                                        postCreationViewModel.onIntent(PostCreationIntent.ResetForm)
+                                        currentDestination = ClaimItNavDestination.FEED
+                                    },
+                                    onNavigateToMyReports = {
+                                        postCreationViewModel.onIntent(PostCreationIntent.ResetForm)
+                                        currentDestination = ClaimItNavDestination.MY_REPORTS
+                                    }
                                 )
                             }
                             ClaimItNavDestination.MY_REPORTS -> {

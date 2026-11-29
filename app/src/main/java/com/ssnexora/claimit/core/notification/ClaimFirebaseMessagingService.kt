@@ -24,6 +24,9 @@ class ClaimFirebaseMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
         super.onNewToken(token)
         Log.i(TAG, "Refreshed FCM token received: $token")
+        if (com.ssnexora.claimit.BuildConfig.DEBUG) {
+            Log.d("CLAIMIT_FCM", "FCM_TOKEN=$token")
+        }
         sendRegistrationToServer(token)
     }
 
@@ -75,45 +78,14 @@ class ClaimFirebaseMessagingService : FirebaseMessagingService() {
         claimId: String,
         type: String
     ) {
-        val channelId = "claimit_notifications_channel"
-        val notificationManager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                channelId,
-                "ClaimIT Alerts",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Notifications for Lost & Found items and ownership claims"
-                enableVibration(true)
-            }
-            notificationManager.createNotificationChannel(channel)
-        }
-
-        val intent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra("EXTRA_ITEM_ID", itemId)
-            putExtra("EXTRA_CLAIM_ID", claimId)
-            putExtra("EXTRA_NOTIFICATION_TYPE", type)
-        }
-
-        val pendingIntent = PendingIntent.getActivity(
-            this,
-            System.currentTimeMillis().toInt(),
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        NotificationHelper.showNotification(
+            context = this,
+            title = title,
+            body = body,
+            itemId = itemId,
+            claimId = claimId,
+            type = type
         )
-
-        val builder = NotificationCompat.Builder(this, channelId)
-            .setSmallIcon(R.drawable.claimit_logo)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setAutoCancel(true)
-            .setContentIntent(pendingIntent)
-
-        notificationManager.notify(System.currentTimeMillis().toInt(), builder.build())
     }
 }
 

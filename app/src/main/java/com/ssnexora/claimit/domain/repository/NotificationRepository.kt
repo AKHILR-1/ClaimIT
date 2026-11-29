@@ -27,4 +27,3 @@ interface NotificationRepository {
         itemId: String = ""
     ): Result<Unit>
 }
-

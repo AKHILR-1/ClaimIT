@@ -28,9 +28,11 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -38,11 +40,15 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -196,6 +202,26 @@ fun MyReportsScreen(
             typeMatch && statusMatch
         }
 
+        var visibleItemLimit by remember(selectedTab, selectedTypeFilter) {
+            mutableIntStateOf(4)
+        }
+
+        val listState = rememberLazyListState()
+
+        LaunchedEffect(listState, filteredList.size, visibleItemLimit) {
+            snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+                .collect { lastIndex ->
+                    if (lastIndex >= visibleItemLimit - 1 && visibleItemLimit < filteredList.size) {
+                        delay(250L)
+                        visibleItemLimit = (visibleItemLimit + 2).coerceAtMost(filteredList.size)
+                    }
+                }
+        }
+
+        val visibleReports = remember(filteredList, visibleItemLimit) {
+            filteredList.take(visibleItemLimit)
+        }
+
         if (filteredList.isEmpty()) {
             Box(
                 modifier = Modifier
@@ -214,10 +240,11 @@ fun MyReportsScreen(
             }
         } else {
             LazyColumn(
+                state = listState,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(filteredList, key = { it.id }) { post ->
+                items(visibleReports, key = { it.id }) { post ->
                     MyReportCard(
                         post = post,
                         onWithdraw = {
@@ -226,6 +253,34 @@ fun MyReportsScreen(
                         },
                         onEdit = { editingPost = post }
                     )
+                }
+
+                if (visibleItemLimit < filteredList.size) {
+                    item(key = "progressive_myreports_loading_indicator") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "Loading more reports (+2)...",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

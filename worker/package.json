@@ -1,0 +1,14 @@
+{
+  "name": "claimit-notifications-worker",
+  "version": "1.0.0",
+  "description": "Cloudflare Worker notification service for ClaimIT For LPU using FCM HTTP v1 API",
+  "main": "index.js",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^3.100.0"
+  },
+  "private": true
+}

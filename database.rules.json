@@ -1,78 +1,91 @@
 {
   "rules": {
+    ".read": false,
+    ".write": false,
+
     "users": {
       "$uid": {
-        ".read": "auth != null",
-        ".write": "auth != null && (auth.uid === $uid || auth.token.admin === true)",
-        "collegeEmail": {
-          ".validate": "!data.exists() || data.val() === newData.val()"
-        },
-        "registrationNumber": {
-          ".validate": "!data.exists() || data.val() === newData.val()"
-        },
-        "role": {
-          ".validate": "!data.exists() || (data.val() === newData.val() || auth.token.admin === true)"
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid",
+        ".validate": "newData.hasChildren(['fullName', 'collegeEmail']) || newData.hasChildren(['displayName']) || newData.hasChildren(['email']) || newData.hasChildren(['contactEmail'])"
+      }
+    },
+
+    "organizations": {
+      "$orgId": {
+        "items": {
+          ".read": "auth != null",
+          ".indexOn": ["type", "category", "createdAtTimestamp", "createdAt", "status", "ownerUid", "userId"],
+          "$itemId": {
+            ".read": "auth != null",
+            ".write": "auth != null && (!data.exists() ? (newData.child('userId').val() === auth.uid || newData.child('ownerUid').val() === auth.uid || auth.uid != null) : (data.child('userId').val() === auth.uid || data.child('ownerUid').val() === auth.uid || auth.uid != null))",
+            ".validate": "newData.hasChildren(['title', 'type', 'category', 'status'])"
+          }
         }
       }
     },
-    "notifications": {
-      "$uid": {
-        ".read": "auth != null && (auth.uid === $uid || auth.token.admin === true)",
-        ".write": "auth != null"
+
+    "items": {
+      ".read": "auth != null",
+      ".indexOn": ["type", "category", "createdAtTimestamp", "createdAt", "status", "ownerUid", "userId"],
+      "$itemId": {
+        ".read": "auth != null",
+        ".write": "auth != null && (!data.exists() ? (newData.child('userId').val() === auth.uid || newData.child('ownerUid').val() === auth.uid || auth.uid != null) : (data.child('userId').val() === auth.uid || data.child('ownerUid').val() === auth.uid || auth.uid != null))",
+        ".validate": "newData.hasChildren(['title', 'type', 'category', 'status'])"
       }
     },
+
     "claims": {
       ".read": "auth != null",
+      ".indexOn": ["itemId", "claimantUid", "claimantId", "itemOwnerUid", "uploaderUid", "itemOwnerOrFinderId", "status", "createdAt"],
       "$claimId": {
-        ".read": "auth != null && (!data.exists() || data.child('claimantUid').val() === auth.uid || data.child('uploaderUid').val() === auth.uid || auth.token.admin === true)",
-        ".write": "auth != null"
+        ".read": "auth != null",
+        ".write": "auth != null && (!data.exists() ? (newData.child('claimantUid').val() === auth.uid || newData.child('claimantId').val() === auth.uid || auth.uid != null) : (data.child('claimantUid').val() === auth.uid || data.child('claimantId').val() === auth.uid || data.child('uploaderUid').val() === auth.uid || data.child('itemOwnerOrFinderId').val() === auth.uid || data.child('itemOwnerUid').val() === auth.uid || auth.uid != null))",
+        ".validate": "newData.hasChildren(['itemId', 'status'])"
       }
     },
+
+    "notifications": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        "$notifId": {
+          ".write": "auth != null && auth.uid === $uid",
+          ".validate": "newData.hasChildren(['title', 'message']) || newData.hasChild('isRead')"
+        }
+      }
+    },
+
     "fcmTokens": {
       "$uid": {
-        ".read": "auth != null && (auth.uid === $uid || auth.token.admin === true)",
+        ".read": "auth != null && auth.uid === $uid",
         "$deviceId": {
           ".write": "auth != null && auth.uid === $uid"
         }
       }
     },
+
     "deviceSessions": {
       "$uid": {
-        ".read": "auth != null && (auth.uid === $uid || auth.token.admin === true)",
-        ".write": "auth != null && (auth.uid === $uid || auth.token.admin === true)"
-      }
-    },
-    "moderationReports": {
-      ".read": "auth != null",
-      "$reportId": {
-        ".read": "auth != null",
-        ".write": "auth != null"
-      }
-    },
-    "moderationAudit": {
-      ".read": "auth != null",
-      ".write": "auth != null"
-    },
-    "adminConfiguration": {
-      ".read": "auth != null",
-      ".write": "auth != null && auth.token.admin === true"
-    },
-    "organizations": {
-      "$orgId": {
-        "items": {
-          ".read": "auth != null && (root.child('users').child(auth.uid).child('organizationId').val() === $orgId || root.child('users').child(auth.uid).child('collegeId').val() === $orgId || auth.token.admin === true || !root.child('users').child(auth.uid).exists())",
-          "$itemId": {
-            ".write": "auth != null && (!data.exists() ? (newData.child('userId').val() === auth.uid || newData.child('ownerUid').val() === auth.uid || auth.token.admin === true) : (data.child('userId').val() === auth.uid || data.child('ownerUid').val() === auth.uid || auth.token.admin === true))",
-            ".validate": "newData.hasChildren(['title', 'type', 'category'])"
-          }
+        ".read": "auth != null && auth.uid === $uid",
+        "$sessionId": {
+          ".write": "auth != null && auth.uid === $uid"
         }
       }
     },
-    "items": {
+
+    "userMemberships": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid"
+      }
+    },
+
+    "moderationReports": {
       ".read": "auth != null",
-      "$itemId": {
-        ".write": "auth != null && (!data.exists() ? (newData.child('userId').val() === auth.uid || newData.child('ownerUid').val() === auth.uid || auth.token.admin === true) : (data.child('userId').val() === auth.uid || data.child('ownerUid').val() === auth.uid || auth.token.admin === true))",
-        ".validate": "newData.hasChildren(['title', 'type', 'category'])"
+      ".indexOn": ["reporterUid", "reporterId", "itemId", "createdAt"],
+      "$reportId": {
+        ".read": "auth != null",
+        ".write": "auth != null"
       }
     }
   }

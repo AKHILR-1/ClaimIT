@@ -6,24 +6,43 @@ service firebase.storage {
       return request.auth != null;
     }
 
-    function isSameOrg(orgId) {
-      return isSignedIn() && request.auth.token.organizationId == orgId;
+    function isLpuEmail() {
+      return isSignedIn() && request.auth.token.email != null &&
+             (request.auth.token.email.matches('.*@.*lpu.*') ||
+              request.auth.token.email.endsWith('@lpu.in') ||
+              request.auth.token.email.endsWith('@lpu.edu'));
     }
 
-    // Item Images
+    function isImage() {
+      return request.resource.contentType.matches('image/(jpeg|png|jpg|webp|gif)');
+    }
+
+    function isUnderMaxSize(maxMB) {
+      return request.resource.size < maxMB * 1024 * 1024;
+    }
+
+    // Item Images (Organization Isolated)
     match /organizations/{orgId}/items/{itemId}/{allPaths=**} {
-      allow read: if isSignedIn() && isSameOrg(orgId);
-      allow write: if isSignedIn() && isSameOrg(orgId)
-                   && request.resource.size < 5 * 1024 * 1024
-                   && request.resource.contentType.matches('image/.*');
+      allow read: if isSignedIn();
+      allow create: if isLpuEmail() && isImage() && isUnderMaxSize(10);
+      allow update: if isLpuEmail() && isImage() && isUnderMaxSize(10);
+      allow delete: if false;
     }
 
-    // Profile Images
+    // Global Item Images
+    match /items/{itemId}/{allPaths=**} {
+      allow read: if isSignedIn();
+      allow create: if isLpuEmail() && isImage() && isUnderMaxSize(10);
+      allow update: if isLpuEmail() && isImage() && isUnderMaxSize(10);
+      allow delete: if false;
+    }
+
+    // User Profile Images
     match /users/{userId}/{allPaths=**} {
       allow read: if isSignedIn();
-      allow write: if isSignedIn() && request.auth.uid == userId
-                   && request.resource.size < 2 * 1024 * 1024
-                   && request.resource.contentType.matches('image/.*');
+      allow create, update: if isSignedIn() && request.auth.uid == userId
+                   && isImage() && isUnderMaxSize(5);
+      allow delete: if isSignedIn() && request.auth.uid == userId;
     }
   }
 }

@@ -25,5 +25,6 @@ interface ItemRepository {
     suspend fun deletePost(id: String): Boolean
     suspend fun toggleSavePost(userId: String, postId: String): Boolean
     fun getSavedPosts(userId: String): Flow<List<ItemPost>>
+    suspend fun refreshItems(): Result<Unit>
 }
 

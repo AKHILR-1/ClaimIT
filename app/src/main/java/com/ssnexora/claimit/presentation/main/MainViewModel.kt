@@ -29,6 +29,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 class MainViewModel(
@@ -39,6 +41,21 @@ class MainViewModel(
     val notificationRepository: NotificationRepository,
     private val dispatchers: CoroutineDispatchers
 ) : ViewModel() {
+
+    init {
+        startAutoRefreshLoop()
+    }
+
+    private fun startAutoRefreshLoop() {
+        viewModelScope.launch(dispatchers.io) {
+            while (isActive) {
+                try {
+                    itemRepository.refreshItems()
+                } catch (_: Exception) {}
+                delay(4000L)
+            }
+        }
+    }
 
     val currentUserState: StateFlow<User?> = authRepository.currentUserState
 
@@ -254,17 +271,19 @@ class MainViewModel(
     ) {
         viewModelScope.launch(dispatchers.io) {
             val user = currentUserState.value ?: return@launch
-            val item = itemRepository.getItemPostById(itemId) ?: return@launch
+            val item = itemRepository.getItemPostById(itemId)
+            val uploaderId = item?.userId ?: ""
+            val resolvedTitle = itemTitle.ifBlank { item?.title ?: "Found Item" }
 
             val newClaim = Claim(
                 id = "claim_${System.currentTimeMillis()}",
-                organizationId = user.organizationId,
+                organizationId = user.organizationId.ifBlank { "lpu_main_campus" },
                 itemId = itemId,
-                itemTitle = itemTitle,
+                itemTitle = resolvedTitle,
                 claimantId = user.id,
-                claimantName = user.displayName,
+                claimantName = user.displayName.ifBlank { "Campus Member" },
                 claimantContact = user.contactEmail.ifBlank { user.email },
-                itemOwnerOrFinderId = item.userId,
+                itemOwnerOrFinderId = uploaderId,
                 verificationAnswer = verificationAnswer,
                 ownershipProofDetails = proofDetails,
                 claimDescription = proofDetails,

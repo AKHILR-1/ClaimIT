@@ -63,6 +63,13 @@ import com.ssnexora.claimit.ui.theme.StatusLostCrimson
 import com.ssnexora.claimit.ui.theme.StatusLostCrimsonBg
 import com.ssnexora.claimit.ui.theme.TagAiIndigo
 
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.delay
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CampusFeedScreen(
@@ -81,6 +88,11 @@ fun CampusFeedScreen(
 
     var deletingPostId by remember { mutableStateOf<String?>(null) }
 
+    // Batch loading: start with first 4 reports, then load +2, +2 progressively
+    var visibleItemLimit by remember(searchQuery, selectedTypeFilter, selectedCategoryFilter) {
+        mutableIntStateOf(4)
+    }
+
     // Query reactive flow from repository
     val feedListings by itemRepository.getRecentItemPosts(
         type = selectedTypeFilter,
@@ -88,6 +100,22 @@ fun CampusFeedScreen(
         searchQuery = searchQuery,
         organizationId = organizationId
     ).collectAsState(initial = emptyList())
+
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(listState, feedListings.size, visibleItemLimit) {
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+            .collect { lastIndex ->
+                if (lastIndex >= visibleItemLimit - 1 && visibleItemLimit < feedListings.size) {
+                    delay(250L)
+                    visibleItemLimit = (visibleItemLimit + 2).coerceAtMost(feedListings.size)
+                }
+            }
+    }
+
+    val visibleListings = remember(feedListings, visibleItemLimit) {
+        feedListings.take(visibleItemLimit)
+    }
 
     Column(
         modifier = modifier
@@ -228,16 +256,45 @@ fun CampusFeedScreen(
             }
         } else {
             LazyColumn(
+                state = listState,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(feedListings, key = { it.id }) { post ->
+                items(visibleListings, key = { it.id }) { post ->
                     MinimalCampusReportCard(
                         post = post,
                         isOwner = post.userId == currentUserId,
                         onViewDetails = { onViewDetails(post) },
                         onDeleteClick = { deletingPostId = post.id }
                     )
+                }
+
+                if (visibleItemLimit < feedListings.size) {
+                    item(key = "progressive_loading_indicator") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "Loading more reports (+2)...",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

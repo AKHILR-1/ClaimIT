@@ -2,7 +2,6 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Helper functions for security checks
     function isSignedIn() {
       return request.auth != null;
     }
@@ -11,43 +10,43 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
-    function isSameOrg(orgId) {
-      return isSignedIn() && request.auth.token.organizationId == orgId;
-    }
-
-    function isAdmin() {
-      return isSignedIn() && request.auth.token.role == 'ADMIN';
+    function isLpuEmail() {
+      return isSignedIn() && request.auth.token.email != null &&
+             (request.auth.token.email.matches('.*@.*lpu.*') ||
+              request.auth.token.email.endsWith('@lpu.in') ||
+              request.auth.token.email.endsWith('@lpu.edu'));
     }
 
     // Users Collection
     match /users/{userId} {
       allow read: if isSignedIn();
-      allow create, update: if isOwner(userId) || isAdmin();
-      allow delete: if isAdmin();
+      allow create, update: if isOwner(userId) && isLpuEmail();
+      allow delete: if false;
     }
 
-    // Item Posts Collection (Organisational Isolation)
+    // Item Posts Collection
     match /organizations/{orgId}/items/{itemId} {
-      allow read: if isSignedIn() && isSameOrg(orgId);
-      allow create: if isSignedIn() && isSameOrg(orgId) && request.resource.data.userId == request.auth.uid;
-      allow update: if isSignedIn() && isSameOrg(orgId) && (request.resource.data.userId == request.auth.uid || isAdmin());
-      allow delete: if isAdmin() || (isSignedIn() && request.resource.data.userId == request.auth.uid);
+      allow read: if isSignedIn();
+      allow create: if isLpuEmail() && request.resource.data.userId == request.auth.uid;
+      allow update: if isLpuEmail() && resource.data.userId == request.auth.uid;
+      allow delete: if isLpuEmail() && resource.data.userId == request.auth.uid;
     }
 
-    // Private Claims Collection (Restricted to Claimant, Listing Owner, or Admin)
+    // Claims Collection
     match /organizations/{orgId}/claims/{claimId} {
-      allow read: if isSignedIn() && isSameOrg(orgId) &&
-        (resource.data.claimantId == request.auth.uid || resource.data.itemOwnerOrFinderId == request.auth.uid || isAdmin());
-      allow create: if isSignedIn() && isSameOrg(orgId) && request.resource.data.claimantId == request.auth.uid;
-      allow update: if isSignedIn() && isSameOrg(orgId) &&
-        (resource.data.itemOwnerOrFinderId == request.auth.uid || isAdmin());
-      allow delete: if isAdmin();
+      allow read: if isSignedIn() &&
+        (resource.data.claimantId == request.auth.uid || resource.data.itemOwnerOrFinderId == request.auth.uid);
+      allow create: if isLpuEmail() && request.resource.data.claimantId == request.auth.uid;
+      allow update: if isLpuEmail() &&
+        (resource.data.itemOwnerOrFinderId == request.auth.uid || resource.data.claimantId == request.auth.uid);
+      allow delete: if false;
     }
 
-    // Reports / Moderation Queue (Admin restricted)
+    // Reports / Moderation Queue
     match /organizations/{orgId}/reports/{reportId} {
-      allow create: if isSignedIn() && isSameOrg(orgId) && request.resource.data.reporterId == request.auth.uid;
-      allow read, update, delete: if isAdmin();
+      allow create: if isLpuEmail() && request.resource.data.reporterId == request.auth.uid;
+      allow read: if isSignedIn() && resource.data.reporterId == request.auth.uid;
+      allow update, delete: if false;
     }
 
     // Notifications

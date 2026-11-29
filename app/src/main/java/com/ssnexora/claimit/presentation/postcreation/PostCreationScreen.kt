@@ -741,7 +741,7 @@ private fun Step3LocationAndContact(
                 OutlinedTextField(
                     value = uiState.contactInfo,
                     onValueChange = { input ->
-                        val cleanDigits = input.filter { it.isDigit() || it == ' ' }
+                        val cleanDigits = input.filter { it.isDigit() }.take(10)
                         viewModel.onIntent(PostCreationIntent.UpdateContactInfo(cleanDigits))
                     },
                     placeholder = { Text("10-digit phone number") },
@@ -837,7 +837,7 @@ private fun Step3LocationAndContact(
             Spacer(modifier = Modifier.height(4.dp))
 
             Text(
-                text = if (uiState.isContactPhoneValid) "✓ Valid 10-digit mobile number" else "Must enter a valid 10-digit mobile number with country code",
+                text = if (uiState.isContactPhoneValid) "✓ Valid 10-digit mobile number" else "Must enter an exact 10-digit mobile number (${uiState.contactInfo.filter { it.isDigit() }.length}/10)",
                 style = MaterialTheme.typography.labelSmall,
                 color = if (uiState.isContactPhoneValid) StatusFoundEmerald else MaterialTheme.colorScheme.error,
                 fontSize = 10.sp
@@ -961,7 +961,10 @@ private fun PostCreationSuccessPage(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Button(
-                onClick = onNavigateToMyReports,
+                onClick = {
+                    onResetForm()
+                    onNavigateToMyReports()
+                },
                 colors = ButtonDefaults.buttonColors(containerColor = TagAiIndigo),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -976,7 +979,10 @@ private fun PostCreationSuccessPage(
             }
 
             OutlinedButton(
-                onClick = onNavigateToFeed,
+                onClick = {
+                    onResetForm()
+                    onNavigateToFeed()
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp),
@@ -990,7 +996,9 @@ private fun PostCreationSuccessPage(
             }
 
             TextButton(
-                onClick = onResetForm,
+                onClick = {
+                    onResetForm()
+                },
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(

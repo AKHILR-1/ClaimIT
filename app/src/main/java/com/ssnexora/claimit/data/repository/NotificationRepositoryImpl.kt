@@ -1,10 +1,13 @@
 ﻿package com.ssnexora.claimit.data.repository
 
 import android.util.Log
+import com.ssnexora.claimit.ClaimITApplication
 import com.ssnexora.claimit.core.dispatchers.CoroutineDispatchers
+import com.ssnexora.claimit.core.notification.NotificationHelper
 import com.ssnexora.claimit.domain.model.NotificationItem
 import com.ssnexora.claimit.domain.model.NotificationType
 import com.ssnexora.claimit.domain.repository.NotificationRepository
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.FirebaseDatabase
@@ -40,6 +43,9 @@ class NotificationRepositoryImpl(
         return callbackFlow {
             val ref = rtdb.reference.child("notifications").child(userId)
             val listener = object : ValueEventListener {
+                private var isInitialLoad = true
+                private val seenNotificationIds = mutableSetOf<String>()
+
                 override fun onDataChange(snapshot: DataSnapshot) {
                     val list = mutableListOf<NotificationItem>()
                     for (child in snapshot.children) {
@@ -57,24 +63,40 @@ class NotificationRepositoryImpl(
                                 ?: child.child("timestamp").getValue(Long::class.java)
                                 ?: System.currentTimeMillis()
 
-                            list.add(
-                                NotificationItem(
-                                    id = id,
-                                    userId = userId,
-                                    title = title,
-                                    message = message,
-                                    type = type,
-                                    itemId = itemId,
-                                    claimId = claimId,
-                                    senderUid = senderUid,
-                                    isRead = isRead,
-                                    timestamp = timestamp
-                                )
+                            val item = NotificationItem(
+                                id = id,
+                                userId = userId,
+                                title = title,
+                                message = message,
+                                type = type,
+                                itemId = itemId,
+                                claimId = claimId,
+                                senderUid = senderUid,
+                                isRead = isRead,
+                                timestamp = timestamp
                             )
+                            list.add(item)
+
+                            if (!isInitialLoad && !seenNotificationIds.contains(id) && !isRead) {
+                                try {
+                                    NotificationHelper.showNotification(
+                                        context = ClaimITApplication.instance,
+                                        title = title,
+                                        body = message,
+                                        itemId = itemId,
+                                        claimId = claimId,
+                                        type = type.name
+                                    )
+                                } catch (e: Exception) {
+                                    Log.w(TAG, "Failed to display local system notification: ${e.message}")
+                                }
+                            }
+                            seenNotificationIds.add(id)
                         } catch (e: Exception) {
                             Log.e(TAG, "Error parsing notification snapshot: ${e.message}")
                         }
                     }
+                    isInitialLoad = false
                     // Sort newest first
                     list.sortByDescending { it.timestamp }
                     trySend(list)
@@ -189,8 +211,12 @@ class NotificationRepositoryImpl(
             )
 
             val rtdb = realtimeDatabase
-            if (rtdb != null && userId.isNotBlank()) {
+            val currentAuthUid = try { FirebaseAuth.getInstance().currentUser?.uid } catch (_: Exception) { null }
+
+            // Security check: Only write to RTDB if the target userId is the current authenticated user
+            if (rtdb != null && userId.isNotBlank() && currentAuthUid == userId) {
                 val notifMap = mapOf(
+                    "id" to notifId,
                     "title" to title,
                     "message" to message,
                     "type" to type.name,
@@ -198,7 +224,8 @@ class NotificationRepositoryImpl(
                     "claimId" to claimId,
                     "senderUid" to senderUid,
                     "isRead" to false,
-                    "createdAt" to ServerValue.TIMESTAMP
+                    "createdAt" to ServerValue.TIMESTAMP,
+                    "timestamp" to ServerValue.TIMESTAMP
                 )
                 rtdb.reference.child("notifications").child(userId).child(notifId).setValue(notifMap).await()
             }
@@ -223,28 +250,24 @@ class NotificationRepositoryImpl(
         itemId: String
     ): Result<Unit> = withContext(dispatchers.io) {
         try {
-            val rtdb = realtimeDatabase
-            if (rtdb != null) {
-                val usersSnapshot = rtdb.reference.child("users").get().await()
-                if (usersSnapshot != null && usersSnapshot.exists()) {
-                    for (userDoc in usersSnapshot.children) {
-                        val recipientUid = userDoc.key ?: continue
-                        if (recipientUid == senderUid) continue // Exclude sender
+            // Local in-app notification trigger for current session
+            val notifId = "notif_${UUID.randomUUID()}"
+            val notif = NotificationItem(
+                id = notifId,
+                userId = senderUid,
+                title = title,
+                message = message,
+                type = type,
+                itemId = itemId,
+                senderUid = senderUid,
+                isRead = false,
+                timestamp = System.currentTimeMillis()
+            )
 
-                        val userOrg = userDoc.child("organizationId").getValue(String::class.java) ?: "lpu_main_campus"
-                        if (userOrg == organizationId) {
-                            sendNotification(
-                                userId = recipientUid,
-                                title = title,
-                                message = message,
-                                type = type,
-                                itemId = itemId,
-                                senderUid = senderUid
-                            )
-                        }
-                    }
-                }
-            }
+            val updated = memoryNotifications.value.toMutableList()
+            updated.add(0, notif)
+            memoryNotifications.value = updated
+
             Result.success(Unit)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to broadcast notification: ${e.message}")
@@ -252,4 +275,3 @@ class NotificationRepositoryImpl(
         }
     }
 }
-

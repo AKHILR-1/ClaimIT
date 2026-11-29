@@ -38,7 +38,23 @@ import com.ssnexora.claimit.presentation.splash.SplashScreen
 import com.ssnexora.claimit.ui.theme.ClaimITTheme
 import kotlinx.coroutines.delay
 
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.result.contract.ActivityResultContracts
+
 class MainActivity : ComponentActivity() {
+
+    private val requestPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _: Boolean -> }
+
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
 
     private val dispatchers by lazy { DefaultDispatchers() }
     private val imageStorageRepository by lazy { ImageStorageRepositoryImpl() }
@@ -116,6 +132,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        requestNotificationPermission()
 
         setContent {
             var isDarkTheme by rememberSaveable { mutableStateOf(false) } // Default Light Theme

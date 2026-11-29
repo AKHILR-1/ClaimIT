@@ -14,10 +14,8 @@ import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.ServerValue
 import com.google.firebase.database.ValueEventListener
-import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
@@ -35,6 +33,76 @@ class ClaimRepositoryImpl(
 
     private val TAG = "ClaimRepository"
     private val claimsStateFlow = MutableStateFlow<List<Claim>>(emptyList())
+
+    private var isClaimsInitialLoad = true
+    private val seenClaimIds = mutableSetOf<String>()
+
+    init {
+        listenToRealtimeDatabaseClaims()
+    }
+
+    private fun checkAndNotifyNewClaim(claim: Claim) {
+        val currentUid = try { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid } catch (_: Exception) { null }
+        if (!isClaimsInitialLoad && !seenClaimIds.contains(claim.id) && claim.claimantId != currentUid && currentUid != null) {
+            try {
+                val isOwner = claim.itemOwnerOrFinderId == currentUid
+                val notifTitle = if (isOwner) "New Claim Request" else "New Claim Submitted"
+                val notifBody = if (isOwner) {
+                    "Someone submitted an ownership claim for your item '${claim.itemTitle}'. Tap to review details."
+                } else {
+                    "An ownership claim has been submitted for item '${claim.itemTitle}'."
+                }
+                com.ssnexora.claimit.core.notification.NotificationHelper.showNotification(
+                    context = com.ssnexora.claimit.ClaimITApplication.instance,
+                    title = notifTitle,
+                    body = notifBody,
+                    itemId = claim.itemId,
+                    claimId = claim.id,
+                    type = NotificationType.NEW_CLAIM_REQUEST.name
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to show real-time in-app claim notification: ${e.message}")
+            }
+        }
+        seenClaimIds.add(claim.id)
+    }
+
+    private fun listenToRealtimeDatabaseClaims() {
+        val rtdb = realtimeDatabase ?: return
+        try {
+            rtdb.reference.child("claims")
+                .addValueEventListener(object : ValueEventListener {
+                    override fun onDataChange(snapshot: DataSnapshot) {
+                        val rtdbClaims = mutableListOf<Claim>()
+                        if (snapshot.exists()) {
+                            for (child in snapshot.children) {
+                                try {
+                                    val claim = parseClaimSnapshot(child) ?: continue
+                                    rtdbClaims.add(claim)
+                                    checkAndNotifyNewClaim(claim)
+                                } catch (e: Exception) {
+                                    Log.e(TAG, "Error parsing RTDB claim child: ${e.message}")
+                                }
+                            }
+                        }
+                        isClaimsInitialLoad = false
+                        val current = claimsStateFlow.value
+                        val combined = (rtdbClaims + current).distinctBy { it.id }
+                        claimsStateFlow.value = combined.sortedByDescending { it.createdAtTimestamp }
+                    }
+
+                    override fun onCancelled(error: DatabaseError) {
+                        if (error.code == DatabaseError.PERMISSION_DENIED) {
+                            Log.d(TAG, "RTDB claims listener unauthenticated/cancelled")
+                        } else {
+                            Log.w(TAG, "RTDB claims listener cancelled: ${error.message}")
+                        }
+                    }
+                })
+        } catch (e: Exception) {
+            Log.w(TAG, "Exception initializing RTDB claims listener: ${e.message}")
+        }
+    }
 
     private fun parseClaimSnapshot(snapshot: DataSnapshot): Claim? {
         val id = snapshot.key ?: snapshot.child("id").getValue(String::class.java) ?: return null
@@ -117,14 +185,26 @@ class ClaimRepositoryImpl(
             itemRepository.updatePostStatus(claim.itemId, PostStatus.CLAIM_PENDING)
 
             // Notify Listing Owner
-            notificationRepository?.sendNotification(
-                userId = claim.itemOwnerOrFinderId,
-                title = "New Claim Request",
-                message = "Someone has submitted an ownership claim for your found item '${claim.itemTitle}'. Tap to review details.",
+            if (claim.itemOwnerOrFinderId.isNotBlank() && claim.itemOwnerOrFinderId != claim.claimantId) {
+                notificationRepository?.sendNotification(
+                    userId = claim.itemOwnerOrFinderId,
+                    title = "New Claim Request",
+                    message = "Someone has submitted an ownership claim for your item '${claim.itemTitle}'. Tap to review details.",
+                    type = NotificationType.NEW_CLAIM_REQUEST,
+                    itemId = claim.itemId,
+                    claimId = claim.id,
+                    senderUid = claim.claimantId
+                )
+            }
+
+            // Broadcast claim notification to ALL users
+            notificationRepository?.broadcastNotificationToOrganization(
+                organizationId = claim.organizationId.ifBlank { "lpu_main_campus" },
+                senderUid = claim.claimantId,
+                title = "Report Claimed: ${claim.itemTitle}",
+                message = "${claim.claimantName} has submitted an ownership claim for '${claim.itemTitle}'.",
                 type = NotificationType.NEW_CLAIM_REQUEST,
-                itemId = claim.itemId,
-                claimId = claim.id,
-                senderUid = claim.claimantId
+                itemId = claim.itemId
             )
 
             Result.success(claim.id)
@@ -135,84 +215,21 @@ class ClaimRepositoryImpl(
     }
 
     override fun getClaimsForUser(userId: String): Flow<List<Claim>> {
-        val rtdb = realtimeDatabase
-        if (rtdb != null && userId.isNotBlank()) {
-            return callbackFlow {
-                val query = rtdb.reference.child("claims").orderByChild("claimantUid").equalTo(userId)
-                val listener = object : ValueEventListener {
-                    override fun onDataChange(snapshot: DataSnapshot) {
-                        val list = mutableListOf<Claim>()
-                        if (snapshot.exists()) {
-                            for (child in snapshot.children) {
-                                parseClaimSnapshot(child)?.let { list.add(it) }
-                            }
-                        }
-                        trySend(list.sortedByDescending { it.createdAtTimestamp })
-                    }
-
-                    override fun onCancelled(error: DatabaseError) {
-                        Log.w(TAG, "Claims query for claimant $userId cancelled: ${error.message}")
-                    }
-                }
-                query.addValueEventListener(listener)
-                awaitClose { query.removeEventListener(listener) }
-            }
+        return claimsStateFlow.map { list ->
+            list.filter { it.claimantId == userId }
         }
-        return claimsStateFlow.map { list -> list.filter { it.claimantId == userId } }
     }
 
     override fun getClaimsForListingOwner(ownerId: String): Flow<List<Claim>> {
-        val rtdb = realtimeDatabase
-        if (rtdb != null && ownerId.isNotBlank()) {
-            return callbackFlow {
-                val query = rtdb.reference.child("claims").orderByChild("uploaderUid").equalTo(ownerId)
-                val listener = object : ValueEventListener {
-                    override fun onDataChange(snapshot: DataSnapshot) {
-                        val list = mutableListOf<Claim>()
-                        if (snapshot.exists()) {
-                            for (child in snapshot.children) {
-                                parseClaimSnapshot(child)?.let { list.add(it) }
-                            }
-                        }
-                        trySend(list.sortedByDescending { it.createdAtTimestamp })
-                    }
-
-                    override fun onCancelled(error: DatabaseError) {
-                        Log.w(TAG, "Claims query for owner $ownerId cancelled: ${error.message}")
-                    }
-                }
-                query.addValueEventListener(listener)
-                awaitClose { query.removeEventListener(listener) }
-            }
+        return claimsStateFlow.map { list ->
+            list.filter { it.itemOwnerOrFinderId == ownerId }
         }
-        return claimsStateFlow.map { list -> list.filter { it.itemOwnerOrFinderId == ownerId } }
     }
 
     override fun getClaimsForItem(itemId: String): Flow<List<Claim>> {
-        val rtdb = realtimeDatabase
-        if (rtdb != null && itemId.isNotBlank()) {
-            return callbackFlow {
-                val query = rtdb.reference.child("claims").orderByChild("itemId").equalTo(itemId)
-                val listener = object : ValueEventListener {
-                    override fun onDataChange(snapshot: DataSnapshot) {
-                        val list = mutableListOf<Claim>()
-                        if (snapshot.exists()) {
-                            for (child in snapshot.children) {
-                                parseClaimSnapshot(child)?.let { list.add(it) }
-                            }
-                        }
-                        trySend(list.sortedByDescending { it.createdAtTimestamp })
-                    }
-
-                    override fun onCancelled(error: DatabaseError) {
-                        Log.w(TAG, "Claims query for item $itemId cancelled: ${error.message}")
-                    }
-                }
-                query.addValueEventListener(listener)
-                awaitClose { query.removeEventListener(listener) }
-            }
+        return claimsStateFlow.map { list ->
+            list.filter { it.itemId == itemId }
         }
-        return claimsStateFlow.map { list -> list.filter { it.itemId == itemId } }
     }
 
     override suspend fun updateClaimStatus(

@@ -73,7 +73,7 @@ data class PostCreationUiState(
         }
 
     val isContactPhoneValid: Boolean
-        get() = contactInfo.trim().filter { it.isDigit() }.length >= 10
+        get() = contactInfo.trim().filter { it.isDigit() }.length == 10
 
     val isFormValid: Boolean
         get() = title.trim().length >= 3 &&

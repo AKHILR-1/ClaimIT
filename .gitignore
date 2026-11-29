@@ -18,3 +18,6 @@ app/google-services.json
 scripts/serviceAccountKey.json
 scripts/node_modules/
 scripts/.superadmin_setup_instructions.txt
+node_modules/
+functions/node_modules/
+worker/node_modules/

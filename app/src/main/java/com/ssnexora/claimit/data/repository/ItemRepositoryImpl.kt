@@ -38,8 +38,31 @@ class ItemRepositoryImpl(
     private val postsStateFlow = MutableStateFlow<List<ItemPost>>(emptyList())
     private val savedPostsUserMap = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
 
+    private var isItemsInitialLoad = true
+    private val seenItemIds = mutableSetOf<String>()
+
     init {
         listenToRealtimeDatabaseItems()
+    }
+
+    private fun checkAndNotifyNewItem(post: ItemPost) {
+        val currentUid = try { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid } catch (_: Exception) { null }
+        if (!isItemsInitialLoad && !seenItemIds.contains(post.id) && post.userId != currentUid && currentUid != null) {
+            try {
+                val notifTitle = if (post.type == ItemType.FOUND) "New Found Item Reported" else "New Lost Item Reported"
+                val notifBody = "${post.userDisplayName} reported a new ${post.category.displayName} item '${post.title}' on campus."
+                com.ssnexora.claimit.core.notification.NotificationHelper.showNotification(
+                    context = com.ssnexora.claimit.ClaimITApplication.instance,
+                    title = notifTitle,
+                    body = notifBody,
+                    itemId = post.id,
+                    type = post.type.name
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to show real-time in-app item notification: ${e.message}")
+            }
+        }
+        seenItemIds.add(post.id)
     }
 
     private fun listenToRealtimeDatabaseItems() {
@@ -54,10 +77,12 @@ class ItemRepositoryImpl(
                                 try {
                                     val post = parseItemSnapshot(child) ?: continue
                                     rtdbPosts.add(post)
+                                    checkAndNotifyNewItem(post)
                                 } catch (e: Exception) {
                                     Log.e(TAG, "Error parsing RTDB item child: ${e.message}")
                                 }
                             }
+                            isItemsInitialLoad = false
                             if (rtdbPosts.isNotEmpty()) {
                                 updatePostsList(rtdbPosts)
                             }
@@ -82,10 +107,12 @@ class ItemRepositoryImpl(
                                 try {
                                     val post = parseItemSnapshot(child) ?: continue
                                     rtdbPosts.add(post)
+                                    checkAndNotifyNewItem(post)
                                 } catch (e: Exception) {
                                     Log.e(TAG, "Error parsing RTDB global item child: ${e.message}")
                                 }
                             }
+                            isItemsInitialLoad = false
                             if (rtdbPosts.isNotEmpty()) {
                                 updatePostsList(rtdbPosts)
                             }
@@ -302,7 +329,25 @@ class ItemRepositoryImpl(
     }
 
     override suspend fun getItemPostById(id: String): ItemPost? = withContext(dispatchers.io) {
-        postsStateFlow.value.firstOrNull { it.id == id }
+        val inMemory = postsStateFlow.value.firstOrNull { it.id == id }
+        if (inMemory != null) return@withContext inMemory
+
+        val rtdb = realtimeDatabase ?: return@withContext null
+        try {
+            val snapshot = rtdb.reference.child("items").child(id).get().await()
+            if (snapshot != null && snapshot.exists()) {
+                val post = parseItemSnapshot(snapshot)
+                if (post != null) return@withContext post
+            }
+            val orgSnapshot = rtdb.reference.child("organizations").child("lpu_main_campus").child("items").child(id).get().await()
+            if (orgSnapshot != null && orgSnapshot.exists()) {
+                val post = parseItemSnapshot(orgSnapshot)
+                if (post != null) return@withContext post
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to fetch item post $id from RTDB: ${e.message}")
+        }
+        null
     }
 
     override fun getAllItemPosts(): Flow<List<ItemPost>> {
@@ -417,6 +462,32 @@ class ItemRepositoryImpl(
         return savedPostsUserMap.map { map ->
             val savedIds = map[userId] ?: emptySet()
             postsStateFlow.value.filter { savedIds.contains(it.id) }
+        }
+    }
+
+    override suspend fun refreshItems(): Result<Unit> = withContext(dispatchers.io) {
+        val rtdb = realtimeDatabase ?: return@withContext Result.success(Unit)
+        try {
+            val snapshot = rtdb.reference.child("items").get().await()
+            val rtdbPosts = mutableListOf<ItemPost>()
+            if (snapshot.exists()) {
+                for (child in snapshot.children) {
+                    parseItemSnapshot(child)?.let { rtdbPosts.add(it) }
+                }
+            }
+            val orgSnapshot = rtdb.reference.child("organizations").child("lpu_main_campus").child("items").get().await()
+            if (orgSnapshot != null && orgSnapshot.exists()) {
+                for (child in orgSnapshot.children) {
+                    parseItemSnapshot(child)?.let { rtdbPosts.add(it) }
+                }
+            }
+            if (rtdbPosts.isNotEmpty()) {
+                updatePostsList(rtdbPosts)
+            }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.w(TAG, "Refresh items exception: ${e.message}")
+            Result.failure(e)
         }
     }
 }
